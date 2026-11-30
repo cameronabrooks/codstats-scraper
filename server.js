@@ -665,10 +665,16 @@ function parseCard(lines) {
 // Turns the text of cod-stats' match scorecard pop-up into data:
 // { teamA, teamB, scoreA, scoreB, mvp, overall: [team], maps: [{ num, map, mode, scoreA, scoreB, teams: [team] }] }
 // team = { team (abbreviation), kd, headers: [...], rows: [[player, ...values]], total: [...] }
-const SC_COLUMNS = new Set(['K', 'D', 'K/D', 'KD', 'DMG', 'HILL', 'FB', 'P', 'A', 'CAP', 'CAPS', 'DEF', 'OBJ', 'TIME', 'PL', 'DF', 'ASSISTS', 'KILLS', 'DEATHS']);
+const SC_COLUMNS = new Set(['K', 'D', 'K/D', 'KD', 'DMG', 'HILL', 'FB', 'P', 'A', 'CAP', 'CAPS', 'DEF', 'OBJ', 'TIME', 'PL', 'PLT', 'DF', 'DATA', 'ASSISTS', 'KILLS', 'DEATHS']);
+// Short all-caps words are column headers too (cod-stats adds columns per mode); a player
+// named like one is caught by the row-count check below.
+const isScColumn = s => SC_COLUMNS.has(s) || /^[A-Z][A-Z/]{0,4}$/.test(s);
+// Version of this parser: the bot re-reads scorecards saved by an older one.
+const SC_PARSER = 2;
 // The last "P" / "D" columns are bomb plants and defuses.
 function scHeaders(cols) {
   const out = cols.slice();
+  for (let i = 0; i < out.length; i++) { if (out[i] === 'PLT') out[i] = 'PLANTS'; else if (out[i] === 'DEF' && cols[i - 1] === 'PLT') out[i] = 'DEFUSES'; }
   const p = out.lastIndexOf('P');
   if (p >= 0) { out[p] = 'PLANTS'; if (out[p + 1] === 'D') out[p + 1] = 'DEFUSES'; }
   return out;
@@ -722,7 +728,7 @@ function parseScorecard(text) {
       let end = j;
       while (end < L.length && L[end] !== 'Close' && !isMapHead(end) && L[end + 1] !== 'Team K/D:') end++;
       let c = 0;
-      while (j + c < end && SC_COLUMNS.has(L[j + c])) c++;
+      while (j + c < end && isScColumn(L[j + c])) c++;
       while (c > 0 && (end - j - c) % (c + 1) !== 0) c--; // a player named like a column
       team.headers = scHeaders(L.slice(j, j + c));
       for (let r = j + c; r + c < end + 1 && c; r += c + 1) team.rows.push(L.slice(r, r + c + 1));
@@ -819,7 +825,7 @@ async function scrapeMatchStatsInner({ game, season, skip, debug }) {
     await sleep(2200);
   }
   await page.goto('about:blank').catch(() => {});
-  return { game, season, signedIn, matches: out, ...(debug || !out.length ? { clicks, pageInfo, debugText } : {}) };
+  return { game, season, signedIn, parser: SC_PARSER, matches: out, ...(debug || !out.length ? { clicks, pageInfo, debugText } : {}) };
 }
 
 function checkAuth(req) {
