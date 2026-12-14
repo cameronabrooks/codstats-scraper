@@ -336,7 +336,7 @@ async function withBrowserOp(fn) {
 // https://cod-stats.com/embed/average-joes-cod-league/players?season=<id>
 // Returns { season, headers, rows: [{ player, team, stats: { "K/D": "1.62", ... } }] }.
 const EMBED_PLAYERS_URL = 'https://cod-stats.com/embed/average-joes-cod-league/players';
-async function scrapeEmbedPlayersInner(seasonId) {
+async function scrapeEmbedPlayersInner(seasonId, mode) {
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {
@@ -346,6 +346,25 @@ async function scrapeEmbedPlayersInner(seasonId) {
       () => document.querySelector('table tbody tr') || /No player statistics/i.test(document.body.innerText),
       { timeout: 20000 }
     ).catch(() => {});
+
+    // Click a mode tab if requested (e.g. "HP", "SnD", "Control").
+    if (mode) {
+      const clicked = await page.evaluate(modeLabel => {
+        const tabs = Array.from(document.querySelectorAll('button, [role="tab"]'));
+        const tab = tabs.find(t => t.textContent.trim().toLowerCase() === modeLabel.toLowerCase());
+        if (!tab) return false;
+        tab.click();
+        return true;
+      }, mode);
+      if (clicked) {
+        await page.waitForFunction(
+          () => document.querySelector('table tbody tr') || /No player statistics/i.test(document.body.innerText),
+          { timeout: 10000 }
+        ).catch(() => {});
+        await new Promise(r => setTimeout(r, 800));
+      }
+    }
+
     return await page.evaluate(() => {
       const t = document.querySelector('table');
       if (!t) return { headers: [], rows: [], empty: /No player statistics/i.test(document.body.innerText) };
@@ -882,13 +901,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const seasonId = url.searchParams.get('season') || '';
+    const mode = url.searchParams.get('mode') || '';
     if (!/^[0-9a-f-]{36}$/i.test(seasonId)) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'season must be a cod-stats season id' }));
       return;
     }
     try {
-      const data = await withBrowserOp(() => scrapeEmbedPlayersInner(seasonId));
+      const data = await withBrowserOp(() => scrapeEmbedPlayersInner(seasonId, mode));
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ season: seasonId, ...data }));
     } catch (e) {
