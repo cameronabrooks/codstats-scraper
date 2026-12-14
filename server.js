@@ -347,16 +347,24 @@ async function scrapeEmbedPlayersInner(seasonId, mode) {
       { timeout: 20000 }
     ).catch(() => {});
 
-    // Click a mode tab if requested (e.g. "HP", "SnD", "Control").
+    // Collect all available tab labels before clicking anything.
+    const availableTabs = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('button, [role="tab"]')).map(t => t.textContent.trim()).filter(Boolean)
+    );
+
+    // Click a mode tab if requested (try exact match first, then partial).
+    let tabClicked = false;
     if (mode) {
-      const clicked = await page.evaluate(modeLabel => {
+      tabClicked = await page.evaluate(modeLabel => {
         const tabs = Array.from(document.querySelectorAll('button, [role="tab"]'));
-        const tab = tabs.find(t => t.textContent.trim().toLowerCase() === modeLabel.toLowerCase());
+        const exact = tabs.find(t => t.textContent.trim().toLowerCase() === modeLabel.toLowerCase());
+        const partial = tabs.find(t => t.textContent.trim().toLowerCase().includes(modeLabel.toLowerCase()));
+        const tab = exact || partial;
         if (!tab) return false;
         tab.click();
         return true;
       }, mode);
-      if (clicked) {
+      if (tabClicked) {
         await page.waitForFunction(
           () => document.querySelector('table tbody tr') || /No player statistics/i.test(document.body.innerText),
           { timeout: 10000 }
@@ -365,9 +373,9 @@ async function scrapeEmbedPlayersInner(seasonId, mode) {
       }
     }
 
-    return await page.evaluate(() => {
+    return await page.evaluate((availableTabs, tabClicked) => {
       const t = document.querySelector('table');
-      if (!t) return { headers: [], rows: [], empty: /No player statistics/i.test(document.body.innerText) };
+      if (!t) return { headers: [], rows: [], empty: /No player statistics/i.test(document.body.innerText), availableTabs, tabClicked };
       const headers = [...t.querySelectorAll('thead th')].map(th => th.innerText.trim());
       const rows = [...t.querySelectorAll('tbody tr')].map(tr => {
         const cells = [...tr.querySelectorAll('td')].map(td => td.innerText.trim().replace(/\s+/g, ' '));
@@ -375,8 +383,8 @@ async function scrapeEmbedPlayersInner(seasonId, mode) {
         headers.forEach((h, i) => { if (h) row[h] = cells[i]; });
         return { player: row.PLAYER || '', team: row.TEAM || '', stats: row };
       }).filter(r => r.player);
-      return { headers, rows, empty: rows.length === 0 };
-    });
+      return { headers, rows, empty: rows.length === 0, availableTabs, tabClicked };
+    }, availableTabs, tabClicked);
   } finally {
     await page.close();
   }
